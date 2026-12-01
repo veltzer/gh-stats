@@ -1,0 +1,74 @@
+---
+# Collects the rankings and publishes them to GitHub Pages, once a week.
+#
+# This is the only workflow that deploys the site. build.yml (the fleet's
+# shared one) runs on every push and only checks the code: a collection
+# takes hours, far too long for a build. A change to the page reaches the
+# site at the next weekly run, or at once with "Run workflow" on the Actions
+# tab.
+name: collect
+"on":
+  schedule:
+  # Sundays 02:17 UTC: off the top of the hour, when GitHub's scheduler is
+  # busiest and drops runs.
+  - cron: "17 2 * * 0"
+  workflow_dispatch: {}
+
+# Nothing by default: each job asks for exactly what it uses.
+permissions: {}
+
+# A manual run while the weekly one is going waits for it rather than
+# killing three hours of work.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: collect
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read  # check out the repository
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        # The token is not left in .git/config for later steps to pick up;
+        # the steps that call the API get it through GH_TOKEN.
+        persist-credentials: false
+    - name: install rsconstruct
+      run: |
+        gh release download --repo veltzer/rsconstruct --pattern 'rsconstruct-linux-x86_64' \
+          --output /usr/local/bin/rsconstruct
+        chmod +x /usr/local/bin/rsconstruct
+        rsconstruct version
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: install
+      run: |
+        rsconstruct tool install machine
+        rsconstruct tool install project
+    - name: collect
+      # The job's own token reads public profiles; its GraphQL budget is
+      # 1,000 points an hour, which collect.py waits out when it runs dry.
+      run: .venv/bin/python scripts/collect.py --out out/site
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - name: assemble the site
+      run: cp web/index.html web/app.js web/style.css out/site/
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: out/site
+
+  deploy:
+    name: deploy
+    needs: collect
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write  # publish the site
+      id-token: write  # prove to Pages that this run is the deployment
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - uses: actions/deploy-pages@v5
+      id: deployment

@@ -1,0 +1,48 @@
+[project]
+name = "gh-stats"
+version = "0.0.0"
+description = "Every GitHub user of a country, ranked by public contributions"
+requires-python = ">=3.14"
+# The scripts use only the standard library.
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "pyrefly",
+    "pytest",
+    "ruff",
+]
+
+[tool.uv]
+# Scripts and a static page, not an installable package.
+package = false
+
+[tool.pyrefly]
+# Type checking (rsconstruct's pyrefly processor), with pyrefly's default
+# error set. Warnings fail the check like errors (pyrefly lets them pass by
+# default).
+min-severity = "warn"
+search-path = [
+    "scripts",
+]
+
+[tool.pyrefly.errors]
+implicit-any-attribute = "error"
+implicit-any-empty-container = "error"
+implicit-any-lambda = "error"
+implicit-any-parameter = "error"
+implicit-any-type-argument = "error"
+instance-var-assign = "error"
+method-assign = "error"
+missing-override-decorator = "error"
+no-any-return = "error"
+possibly-uninitialized-attribute = "error"
+
+[tool.pytest.ini_options]
+# Every strictness check pytest has (strict_config, strict_markers,
+# strict_xfail, strict_parametrization_ids), and every warning fails the
+# test that raised it rather than scrolling past in the summary.
+strict = true
+filterwarnings = ["error"]
+# Tests import from here: the scripts are standalone executables, not an installed package.
+pythonpath = ["scripts"]

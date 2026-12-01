@@ -1,0 +1,38 @@
+# What scripts/collect.py ranks: one table per country.
+#
+# A user belongs to a country when their free-text GitHub profile location
+# matches any of its terms. GitHub search ORs several location: qualifiers,
+# so every term widens the set; users matching more than one are counted
+# once. Terms with a space are quoted for the search ("tel aviv").
+
+[[country]]
+# The file name of the country's data (data/<key>.json) and its page key.
+key = "israel"
+name = "Israel"
+terms = [
+    "israel",
+    "ישראל",
+    "tel aviv",
+    "tel-aviv",
+    "jerusalem",
+    "haifa",
+    "beer sheva",
+    "be'er sheva",
+    "herzliya",
+    "ra'anana",
+    "raanana",
+    "petah tikva",
+    "ramat gan",
+    "rehovot",
+    "netanya",
+    "kfar saba",
+    "rishon lezion",
+    "ashdod",
+    "ashkelon",
+    "holon",
+    "bat yam",
+    "modiin",
+    "hod hasharon",
+    "givatayim",
+    "yokneam",
+]

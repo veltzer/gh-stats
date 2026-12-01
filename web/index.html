@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GitHub users by public contributions</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<h1>GitHub users in <select id="country" aria-label="country"></select></h1>
+<p id="summary">Loading…</p>
+<details>
+<summary>How this is counted</summary>
+<p>Every GitHub user whose profile location matches one of
+<span id="terms"></span> is listed, however few followers they have.
+<em>Public</em> is the user's contributions over the period above (commits,
+pull requests, reviews, issues and new repositories, as on their profile
+calendar) minus those made in private repositories; <em>private</em> is that
+private part, which GitHub reports only for users who chose to show it. The
+rank is the position by public contributions. The data is collected weekly by
+<a href="https://github.com/veltzer/gh-stats">veltzer/gh-stats</a>.</p>
+</details>
+<p><input id="filter" type="search" placeholder="Filter by login, name, location or company" aria-label="filter"></p>
+</header>
+<main>
+<table>
+<thead>
+<tr>
+<th class="num"><button data-key="rank">Rank</button></th>
+<th><button data-key="login">User</button></th>
+<th><button data-key="location">Location</button></th>
+<th><button data-key="company">Company</button></th>
+<th class="num"><button data-key="followers">Followers</button></th>
+<th class="num"><button data-key="public">Public</button></th>
+<th class="num"><button data-key="private">Private</button></th>
+</tr>
+</thead>
+<tbody id="rows"></tbody>
+</table>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

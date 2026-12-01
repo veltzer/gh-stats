@@ -1,0 +1,67 @@
+# gh-stats
+
+Every GitHub user of a country, ranked by public contributions over the
+last year, collected weekly and published at
+<https://veltzer.github.io/gh-stats/>.
+
+It does what
+[gayanvoice/top-github-users](https://github.com/gayanvoice/top-github-users)
+does, without its limits: that list reads one GitHub search, which stops at
+1,000 results sorted by followers, so it only ever holds the ~1,000 most
+followed users of a country, and anyone with fewer followers is missing
+however much they contribute. This one lists everyone.
+
+## How it works
+
+`scripts/collect.py` reads the countries from `gh_stats.toml`. For each:
+
+1. **Find everyone.** A search for users whose profile location matches any
+   of the country's terms (`location:israel location:"tel aviv" ...`;
+   GitHub ORs them). Search returns at most 1,000 results per query, so the
+   query is cut into account-creation date ranges, halved until every range
+   holds at most 1,000 users, and each range is read in full.
+2. **Count contributions.** Each user's `contributionsCollection` for the
+   last year, ten users per GraphQL request: larger requests run past the
+   ~10 seconds GitHub allows a query. A request that fails anyway is halved
+   and retried, down to a single user; a single user that fails five times
+   fails the run.
+3. **Write** `data/<country>.json`, every user sorted by public
+   contributions, and `data/index.json`.
+
+*Public contributions* are the profile calendar's total minus
+`restrictedContributionsCount`, the part made in private repositories.
+
+The page (`web/`) is static HTML, CSS and JavaScript that loads that JSON:
+a sortable, filterable table of every user.
+
+## Running it
+
+`.github/workflows/collect.yml` runs every Sunday and on demand ("Run
+workflow" on the Actions tab). It collects with the workflow's own
+`GITHUB_TOKEN`, so no secret is stored anywhere: that token has a GraphQL
+budget of 1,000 points an hour, and a run of ~35,000 users needs about
+4,000, so a run takes 3-4 hours, waiting out the budget as it goes, within
+the 6-hour limit of a GitHub-hosted job. It then deploys `web/` and the data
+to GitHub Pages. `build.yml`, run on every push, only checks the code.
+
+To try it locally, inside the repo's venv:
+
+```bash
+GH_TOKEN=$(gh auth token) scripts/collect.py --out out/site --limit 200
+cp web/index.html web/app.js web/style.css out/site/
+python -m http.server -d out/site
+```
+
+`--limit` stops each country at that many users; the page says so.
+
+## Adding a country
+
+Add a `[[country]]` table to `gh_stats.toml` with a `key`, a `name` and
+location `terms`. Each country adds to the run time in proportion to its
+users, and the job must stay under 6 hours.
+
+## Build
+
+`rsconstruct build` lints and tests: ruff, pyrefly and pytest for the
+scripts, oxlint, tidy and biome for the page, and the workflow, TOML, YAML
+and Markdown checkers.

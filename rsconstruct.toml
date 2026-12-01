@@ -1,0 +1,80 @@
+
+# rsconstruct build configuration for this repository.
+#
+# This builds and checks the code only. The collection itself
+# (scripts/collect.py, hours of GitHub API calls) runs weekly in
+# .github/workflows/collect.yml, which also deploys the site; see README.md.
+
+[build]
+# src_dirs entries name directories; "." (the whole tree) is a config error
+reject_dot_src_dirs = true
+
+[analyzer.python]
+
+[processor.checker.ruff]
+src_dirs = ["scripts", "tests"]
+
+[processor.checker.pyrefly]
+src_dirs = ["scripts", "tests"]
+
+[processor.checker.pytest]
+src_dirs = ["tests"]
+# Everything the tests import, so an edit to any of it re-runs the suite on
+# a warm cache.
+dep_inputs = [
+    "scripts/collect.py",
+    "scripts/ghapi.py",
+]
+
+# ─── the page ────────────────────────────────────────────────────────────────
+
+[processor.checker.oxlint]
+src_dirs = ["web"]
+args = ["-c", ".oxlintrc.repo.json"]
+dep_inputs = [".oxlintrc.repo.json"]
+
+[processor.checker.itidy]
+src_dirs = ["web"]
+
+# Only .css is passed: .biome.jsonc turns biome's JavaScript and JSON linters
+# off, oxlint covers JavaScript.
+[processor.checker.biome]
+src_dirs = ["web"]
+src_extensions = [".css"]
+
+# ─── toml / yaml ─────────────────────────────────────────────────────────────
+
+[processor.checker.taplo]
+src_files = [".ruff.toml", ".rumdl.toml", "gh_stats.toml", "pyproject.toml", "rsconstruct.toml"]
+
+# lint the GitHub Actions workflow files with actionlint
+[processor.checker.iactionlint]
+src_dirs = [".github/workflows"]
+
+# audit the GitHub Actions workflow files for security problems with zizmor
+# (policy: .github/zizmor.yml)
+[processor.checker.zizmor]
+src_dirs = [".github/workflows"]
+# The auditor persona, zizmor's strictest: everything the pedantic one
+# reports (undocumented permissions, template expansion of any context,
+# unnamed jobs, ...) plus the findings that need a person to judge them.
+# --offline and --no-progress are the default args.
+args = ["--offline", "--no-progress", "--persona=auditor"]
+
+[processor.checker.iyamllint]
+src_files = [".yamllint.yaml"]
+src_dirs = [".github"]
+
+# ─── markdown ────────────────────────────────────────────────────────────────
+
+[processor.checker.rumdl]
+src_files = ["README.md"]
+
+# lint the Lua configuration with luacheck (policy: .luacheckrc)
+[processor.checker.iluacheck]
+src_dirs = ["config"]
+
+# every lint suppression names a rule and says why (see the fleet's CLAUDE.md)
+[processor.checker.suppressions]
+src_dirs = [".github", "config", "scripts", "tests", "web"]
+src_files = [".yamllint.yaml", "README.md"]
