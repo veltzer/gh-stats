@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+import time
 from typing import Any
 
 import pytest
@@ -14,6 +15,20 @@ import ghapi
 
 def make_users(count: int, day: dt.date) -> list[dict[str, Any]]:
     return [{"id": f"{day.isoformat()}-{i}", "login": f"u{day.isoformat()}-{i}", "followers": i} for i in range(count)]
+
+
+class Flaky:
+    """Wraps a fake GitHub call so its first `failures` calls fail in passing."""
+
+    def __init__(self, inner: FakeSearch, failures: int) -> None:
+        self.inner = inner
+        self.failures = failures
+
+    def __call__(self, query: str, after: str | None) -> collect.Page:
+        if self.failures:
+            self.failures -= 1
+            raise ghapi.TransientError("Something went wrong")
+        return self.inner(query, after)
 
 
 class FakeSearch:
@@ -65,6 +80,12 @@ def test_search_fails_when_one_day_exceeds_the_cap() -> None:
     fake = FakeSearch({DAY: 1500})
     with pytest.raises(RuntimeError, match="1500 users created on 2020-01-01"):
         collect.search_users(fake, "q", DAY, DAY, None)
+
+
+def test_search_retries_a_page_that_fails_in_passing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collect, "RETRY_WAIT", 0)
+    users = collect.search_users(Flaky(FakeSearch({DAY: 250}), 2), "q", DAY, DAY, None)
+    assert len(users) == 250
 
 
 def test_search_stops_at_the_limit() -> None:
@@ -182,3 +203,24 @@ def test_rank_orders_by_public_contributions_and_drops_vanished_users() -> None:
 def test_dedupe_keeps_first_occurrence() -> None:
     users = [{"id": "a", "n": 1}, {"id": "b", "n": 2}, {"id": "a", "n": 3}]
     assert collect.dedupe(users) == [{"id": "a", "n": 1}, {"id": "b", "n": 2}]
+
+
+def test_one_failing_worker_stops_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collect, "RETRY_WAIT", 0)
+    calls: list[list[str]] = []
+
+    def batch(ids: list[str], period: collect.Period) -> dict[str, collect.Counts | None]:
+        calls.append(ids)
+        if "bad" in ids:
+            raise ghapi.TransientError("timeout")
+        time.sleep(0.01)
+        return {i: {"total": (period[1] - period[0]).days, "private": 0} for i in ids}
+
+    # Two workers of 1,000 users, 100 batches each; worker 0's first user always fails.
+    share0 = ["bad", *[f"a{i}" for i in range(999)]]
+    share1 = [f"b{i}" for i in range(1000)]
+    ordered = [user for pair in zip(share0, share1, strict=True) for user in pair]
+    with pytest.raises(RuntimeError, match="lookup failed"):
+        collect.fetch_contributions(batch, ordered, PERIOD, 2)
+    # Without the stop, both workers would finish: about 200 good batches.
+    assert len([c for c in calls if "bad" not in c]) < 100

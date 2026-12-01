@@ -121,10 +121,22 @@ class Client:
             raise RuntimeError(f"HTTP {error.code} from GitHub: {text}") from error
         except TimeoutError as error:
             raise TransientError("socket timeout") from error
+        except (urllib.error.URLError, ConnectionError) as error:
+            # A dropped or refused connection: the network, not the query.
+            raise TransientError(f"connection failed: {error}") from error
 
 
 def _all_transient(errors: list[dict[str, Any]] | None) -> bool:
-    """Whether every error is one GitHub reports for a query that took too long."""
+    """Whether every error is one GitHub reports for a query that took too long or broke on its side.
+
+    "Something went wrong while executing your query" is GitHub's answer when
+    a query fails inside GitHub; the same query usually passes when asked again.
+    """
     if not errors:
         return False
-    return all("timeout" in error.get("message", "").lower() or error.get("type") == "INTERNAL" for error in errors)
+    return all(_transient(error) for error in errors)
+
+
+def _transient(error: dict[str, Any]) -> bool:
+    message = error.get("message", "").lower()
+    return "timeout" in message or "something went wrong" in message or error.get("type") == "INTERNAL"

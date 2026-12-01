@@ -32,6 +32,7 @@ import json
 import logging
 import pathlib
 import sys
+import threading
 import time
 import tomllib
 from typing import TYPE_CHECKING, Any
@@ -122,7 +123,7 @@ def search_users(page_fn: PageFn, query: str, first: dt.date, last: dt.date, lim
     while ranges and (limit is None or len(users) < limit):
         start, end = ranges.pop()
         sliced = f"{query} created:{start.isoformat()}..{end.isoformat()} sort:joined-asc"
-        count, nodes, cursor = page_fn(sliced, None)
+        count, nodes, cursor = _retry(functools.partial(page_fn, sliced, None), f"search {sliced}")
         if count > SEARCH_CAP:
             if start == end:
                 raise RuntimeError(f"{count} users created on {start} alone: more than search can list")
@@ -133,7 +134,7 @@ def search_users(page_fn: PageFn, query: str, first: dt.date, last: dt.date, lim
             continue
         users.extend(nodes)
         while cursor is not None:
-            _, nodes, cursor = page_fn(sliced, cursor)
+            _, nodes, cursor = _retry(functools.partial(page_fn, sliced, cursor), f"search {sliced}")
             users.extend(nodes)
         logger.info("%s..%s: %d users (%d so far)", start, end, count, len(users))
     return users if limit is None else users[:limit]
@@ -147,20 +148,30 @@ def fetch_contributions(batch_fn: BatchFn, ids: list[str], period: Period, worke
     Three in parallel take about an hour. More do not help: GitHub's
     secondary rate limit caps the server time a token may use per minute,
     and five in parallel hit it (HTTP 403) within a minute.
+
+    The first worker to fail stops the others, so a doomed run ends at once
+    rather than when the slowest worker finishes.
     """
     shares = [ids[i::workers] for i in range(workers)]
+    stop = threading.Event()
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        parts = list(pool.map(functools.partial(_fetch_share, batch_fn, period), shares))
-    return {key: value for part in parts for key, value in part.items()}
+        futures = [pool.submit(_fetch_share, batch_fn, period, share, stop) for share in shares]
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                future.result()
+        except BaseException:
+            stop.set()
+            raise
+    return {key: value for future in futures for key, value in future.result().items()}
 
 
-def _fetch_share(batch_fn: BatchFn, period: Period, ids: list[str]) -> dict[str, Counts | None]:
-    """One worker's ids, BATCH_SIZE per request, halving a batch that fails."""
+def _fetch_share(batch_fn: BatchFn, period: Period, ids: list[str], stop: threading.Event) -> dict[str, Counts | None]:
+    """One worker's ids, BATCH_SIZE per request, halving a batch that fails; gives up when stop is set."""
     result: dict[str, Counts | None] = {}
     pending = [ids[i : i + BATCH_SIZE] for i in range(0, len(ids), BATCH_SIZE)]
     pending.reverse()
     done = 0
-    while pending:
+    while pending and not stop.is_set():
         batch = pending.pop()
         if len(batch) == 1:
             result[batch[0]] = _single(batch_fn, batch[0], period)
@@ -188,7 +199,7 @@ def _single(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
     while windows:
         start, end = windows.pop()
         try:
-            found = _retried(batch_fn, user_id, (start, end))
+            found = _retry(functools.partial(_one, batch_fn, user_id, (start, end)), f"user {user_id}")
         except ResourceLimitError:
             days = (end - start).days
             if days <= 1:
@@ -206,17 +217,21 @@ def _single(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
     return counts
 
 
-def _retried(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
-    """One user over one period, retried when GitHub fails in passing; ResourceLimitError is the caller's."""
+def _one(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
+    return batch_fn([user_id], period)[user_id]
+
+
+def _retry[T](call: Callable[[], T], what: str) -> T:
+    """call(), retried when GitHub fails in passing; ResourceLimitError is the caller's to handle."""
     for attempt in range(1, RETRIES + 1):
         try:
-            return batch_fn([user_id], period)[user_id]
+            return call()
         except ResourceLimitError:
             raise
         except ghapi.TransientError as error:
             if attempt == RETRIES:
-                raise RuntimeError(f"user {user_id}: lookup failed {RETRIES} times, last: {error}") from error
-            logger.info("user %s failed (%s), retry %d in %ds", user_id, error, attempt, RETRY_WAIT)
+                raise RuntimeError(f"{what}: lookup failed {RETRIES} times, last: {error}") from error
+            logger.info("%s failed (%s), retry %d in %ds", what, error, attempt, RETRY_WAIT)
             time.sleep(RETRY_WAIT)
     raise AssertionError("unreachable")
 
