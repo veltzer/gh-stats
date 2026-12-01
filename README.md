@@ -21,10 +21,14 @@ however much they contribute. This one lists everyone.
    query is cut into account-creation date ranges, halved until every range
    holds at most 1,000 users, and each range is read in full.
 2. **Count contributions.** Each user's `contributionsCollection` for the
-   last year, ten users per GraphQL request, three requests in flight: larger requests run past the
+   365 days before the run's day, ten users per GraphQL request, three requests in flight: larger requests run past the
    ~10 seconds GitHub allows a query. A request that fails anyway is halved
    and retried, down to a single user; a single user that fails five times
-   fails the run.
+   fails the run. For a few users with enormous activity (say, hundreds of
+   repositories created in a day) GitHub refuses to count a whole year
+   (`RESOURCE_LIMITS_EXCEEDED`). Their year is counted in halves, down to
+   single days; a day GitHub refuses even alone is left out, and the page
+   shows that user's counts as "≥".
 3. **Write** `data/<country>.json`, every user sorted by public
    contributions, and `data/index.json`.
 

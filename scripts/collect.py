@@ -7,10 +7,13 @@ For each [[country]] in gh_stats.toml:
    GitHub search returns at most 1,000 results per query, so the query is
    cut into account-creation date ranges, halved until each range holds at
    most 1,000 users, and every range is read in full.
-2. Look up each user's contributions over the last year, ten users per
+2. Look up each user's contributions over the last 365 days, ten users per
    request: a request asking for more often runs past the ~10 seconds
    GitHub allows a query and comes back empty. A request that still fails
-   is halved and retried, down to a single user.
+   is halved and retried, down to a single user. For a few users with
+   enormous activity GitHub refuses to count a whole year at all
+   (RESOURCE_LIMITS_EXCEEDED); their year is counted in halves, down to
+   single days, and a day GitHub still refuses is left out and reported.
 3. Write <out>/data/<key>.json, every user sorted by public contributions,
    and <out>/data/index.json listing the countries.
 
@@ -71,13 +74,12 @@ query($q: String!, $after: String) {
 """.replace("RATE_LIMIT", ghapi.RATE_LIMIT_FIELDS)
 
 CONTRIBUTIONS_QUERY = """
-query($ids: [ID!]!) {
+query($ids: [ID!]!, $from: DateTime!, $to: DateTime!) {
   RATE_LIMIT
   nodes(ids: $ids) {
     ... on User {
       id
-      contributionsCollection {
-        startedAt endedAt
+      contributionsCollection(from: $from, to: $to) {
         contributionCalendar { totalContributions }
         restrictedContributionsCount
       }
@@ -90,8 +92,17 @@ query($ids: [ID!]!) {
 # this page, the cursor of the next page or None on the last page).
 type Page = tuple[int, list[dict[str, Any]], str | None]
 type PageFn = Callable[[str, str | None], Page]
-# Contributions by node id; None for a user that no longer exists.
-type BatchFn = Callable[[list[str]], dict[str, dict[str, Any] | None]]
+# A user's counts: "total" and "private" contributions, and "missing_days"
+# when GitHub refused to count some days.
+type Counts = dict[str, int]
+# The half-open time range [start, end) contributions are counted over.
+type Period = tuple[dt.datetime, dt.datetime]
+# Counts by node id over a period; None for a user that no longer exists.
+type BatchFn = Callable[[list[str], Period], dict[str, Counts | None]]
+
+
+class ResourceLimitError(ghapi.TransientError):
+    """GitHub refused to count this much activity in one query; a shorter period may pass."""
 
 
 def search_query(terms: list[str]) -> str:
@@ -128,53 +139,84 @@ def search_users(page_fn: PageFn, query: str, first: dt.date, last: dt.date, lim
     return users if limit is None else users[:limit]
 
 
-def fetch_contributions(batch_fn: BatchFn, ids: list[str], workers: int) -> dict[str, dict[str, Any] | None]:
-    """Contributions for every id, the ids dealt out to workers that each send one request at a time.
+def fetch_contributions(batch_fn: BatchFn, ids: list[str], period: Period, workers: int) -> dict[str, Counts | None]:
+    """Counts for every id, the ids dealt out to workers that each send one request at a time.
 
     A request for active users takes GitHub up to ~6 seconds, so one at a time
     a country of 30,000 users would take most of the 6 hours a job may run.
-    Three in parallel take about two hours. More do not help: GitHub's
+    Three in parallel take about an hour. More do not help: GitHub's
     secondary rate limit caps the server time a token may use per minute,
     and five in parallel hit it (HTTP 403) within a minute.
     """
     shares = [ids[i::workers] for i in range(workers)]
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-        parts = list(pool.map(functools.partial(_fetch_share, batch_fn), shares))
+        parts = list(pool.map(functools.partial(_fetch_share, batch_fn, period), shares))
     return {key: value for part in parts for key, value in part.items()}
 
 
-def _fetch_share(batch_fn: BatchFn, ids: list[str]) -> dict[str, dict[str, Any] | None]:
+def _fetch_share(batch_fn: BatchFn, period: Period, ids: list[str]) -> dict[str, Counts | None]:
     """One worker's ids, BATCH_SIZE per request, halving a batch that fails."""
-    result: dict[str, dict[str, Any] | None] = {}
+    result: dict[str, Counts | None] = {}
     pending = [ids[i : i + BATCH_SIZE] for i in range(0, len(ids), BATCH_SIZE)]
     pending.reverse()
     done = 0
     while pending:
         batch = pending.pop()
-        try:
-            result.update(_attempt(batch_fn, batch))
-        except ghapi.TransientError as error:
-            half = len(batch) // 2
-            logger.info("batch of %d failed (%s), halving", len(batch), error)
-            pending.extend([batch[half:], batch[:half]])
-            continue
+        if len(batch) == 1:
+            result[batch[0]] = _single(batch_fn, batch[0], period)
+        else:
+            try:
+                result.update(batch_fn(batch, period))
+            except ghapi.TransientError as error:
+                half = len(batch) // 2
+                logger.info("batch of %d failed (%s), halving", len(batch), error)
+                pending.extend([batch[half:], batch[:half]])
+                continue
         done += 1
         if done % PROGRESS_EVERY == 0:
             logger.info("contributions: %d/%d users of this worker", len(result), len(ids))
     return result
 
 
-def _attempt(batch_fn: BatchFn, batch: list[str]) -> dict[str, dict[str, Any] | None]:
-    """One batch; a single user is retried in place, since it cannot be halved."""
-    if len(batch) > 1:
-        return batch_fn(batch)
+def _single(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
+    """One user, cutting the period in halves where GitHub refuses to count it whole.
+
+    A day GitHub refuses even alone is left out and counted in missing_days.
+    """
+    counts = {"total": 0, "private": 0, "missing_days": 0}
+    windows = [period]
+    while windows:
+        start, end = windows.pop()
+        try:
+            found = _retried(batch_fn, user_id, (start, end))
+        except ResourceLimitError:
+            days = (end - start).days
+            if days <= 1:
+                logger.info("user %s: GitHub will not count %s, left out", user_id, start.date())
+                counts["missing_days"] += 1
+                continue
+            middle = start + dt.timedelta(days=days // 2)
+            # Pushed so the earlier half is read first.
+            windows.extend([(middle, end), (start, middle)])
+            continue
+        if found is None:
+            return None
+        counts["total"] += found["total"]
+        counts["private"] += found["private"]
+    return counts
+
+
+def _retried(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
+    """One user over one period, retried when GitHub fails in passing; ResourceLimitError is the caller's."""
     for attempt in range(1, RETRIES + 1):
         try:
-            return batch_fn(batch)
+            return batch_fn([user_id], period)[user_id]
+        except ResourceLimitError:
+            raise
         except ghapi.TransientError as error:
             if attempt == RETRIES:
-                raise RuntimeError(f"user {batch[0]}: lookup failed {RETRIES} times, last: {error}") from error
-            logger.info("user %s failed (%s), retry %d in %ds", batch[0], error, attempt, RETRY_WAIT)
+                raise RuntimeError(f"user {user_id}: lookup failed {RETRIES} times, last: {error}") from error
+            logger.info("user %s failed (%s), retry %d in %ds", user_id, error, attempt, RETRY_WAIT)
             time.sleep(RETRY_WAIT)
     raise AssertionError("unreachable")
 
@@ -190,19 +232,31 @@ def github_page_fn(client: ghapi.Client) -> PageFn:
 
 
 def github_batch_fn(client: ghapi.Client) -> BatchFn:
-    def batch(ids: list[str]) -> dict[str, dict[str, Any] | None]:
-        body = client.query(CONTRIBUTIONS_QUERY, {"ids": ids})
+    def batch(ids: list[str], period: Period) -> dict[str, Counts | None]:
+        start, end = period
+        body = client.query(CONTRIBUTIONS_QUERY, {"ids": ids, "from": _timestamp(start), "to": _timestamp(end)})
         errors = body.get("errors", [])
-        if any(error.get("type") != "NOT_FOUND" for error in errors):
+        kinds = {error.get("type") for error in errors}
+        if "RESOURCE_LIMITS_EXCEEDED" in kinds:
+            raise ResourceLimitError(json.dumps(errors))
+        if kinds - {"NOT_FOUND"}:
             raise ghapi.TransientError(json.dumps(errors))
-        found: dict[str, dict[str, Any] | None] = dict.fromkeys(ids)
+        found: dict[str, Counts | None] = dict.fromkeys(ids)
         for node in body["data"]["nodes"]:
             if node is None:
                 continue
-            found[node["id"]] = node["contributionsCollection"]
+            collection = node["contributionsCollection"]
+            found[node["id"]] = {
+                "total": collection["contributionCalendar"]["totalContributions"],
+                "private": collection["restrictedContributionsCount"],
+            }
         return found
 
     return batch
+
+
+def _timestamp(moment: dt.datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _user(node: dict[str, Any]) -> dict[str, Any]:
@@ -218,20 +272,20 @@ def _user(node: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def rank(users: list[dict[str, Any]], contributions: dict[str, dict[str, Any] | None]) -> tuple[list[dict[str, Any]], list[str]]:
+def rank(users: list[dict[str, Any]], contributions: dict[str, Counts | None]) -> tuple[list[dict[str, Any]], list[str]]:
     """Users with their contribution counts, best first, and the logins of users who vanished meanwhile."""
     ranked = []
     vanished = []
     for user in users:
-        collection = contributions[user["id"]]
-        if collection is None:
+        counts = contributions[user["id"]]
+        if counts is None:
             vanished.append(user["login"])
             continue
-        total = collection["contributionCalendar"]["totalContributions"]
-        private = collection["restrictedContributionsCount"]
         entry = {key: value for key, value in user.items() if key != "id"}
-        entry["public"] = total - private
-        entry["private"] = private
+        entry["public"] = counts["total"] - counts["private"]
+        entry["private"] = counts["private"]
+        if counts.get("missing_days"):
+            entry["missing_days"] = counts["missing_days"]
         ranked.append(entry)
     ranked.sort(key=lambda entry: (-entry["public"], -entry["followers"], entry["login"].lower()))
     return ranked, vanished
@@ -245,21 +299,20 @@ def dedupe(users: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return list(seen.values())
 
 
-def collect_country(client: ghapi.Client, country: dict[str, Any], today: dt.date, limit: int | None) -> dict[str, Any]:
+def collect_country(client: ghapi.Client, country: dict[str, Any], period: Period, limit: int | None) -> dict[str, Any]:
     query = search_query(country["terms"])
     logger.info("%s: searching %s", country["name"], query)
-    users = dedupe(search_users(github_page_fn(client), query, FIRST_DAY, today, limit))
+    users = dedupe(search_users(github_page_fn(client), query, FIRST_DAY, period[1].date(), limit))
     logger.info("%s: %d users found, fetching contributions", country["name"], len(users))
-    contributions = fetch_contributions(github_batch_fn(client), [user["id"] for user in users], WORKERS)
+    contributions = fetch_contributions(github_batch_fn(client), [user["id"] for user in users], period, WORKERS)
     ranked, vanished = rank(users, contributions)
-    period = next((c for c in contributions.values() if c is not None), None)
     return {
         "key": country["key"],
         "name": country["name"],
         "terms": country["terms"],
         "query": query,
         "generated": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
-        "period": None if period is None else {"from": period["startedAt"], "to": period["endedAt"]},
+        "period": {"from": _timestamp(period[0]), "to": _timestamp(period[1])},
         "limit": limit,
         "vanished": vanished,
         "users": ranked,
@@ -278,10 +331,13 @@ def main() -> None:
     client = ghapi.Client.from_env()
     data_dir = args.out / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
-    today = dt.datetime.now(dt.UTC).date()
+    # The 365 days before today's midnight, the same for every user however
+    # long the run takes (GitHub counts at most a year per query).
+    end = dt.datetime.now(dt.UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    period = (end - dt.timedelta(days=365), end)
     index = []
     for country in countries:
-        result = collect_country(client, country, today, args.limit)
+        result = collect_country(client, country, period, args.limit)
         (data_dir / f"{country['key']}.json").write_text(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         index.append({"key": result["key"], "name": result["name"], "users": len(result["users"]), "generated": result["generated"]})
         logger.info("%s: %d users written (%d vanished)", country["name"], len(result["users"]), len(result["vanished"]))

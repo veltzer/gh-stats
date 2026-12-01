@@ -7,13 +7,26 @@ const NUMBER = new Intl.NumberFormat("en");
 
 const state = { users: [], key: "rank", ascending: true, filter: "" };
 
-function cell(row, text, className) {
+function cell(row, text, className, title) {
     const td = document.createElement("td");
     td.textContent = text;
     if (className) {
         td.className = className;
     }
+    if (title) {
+        td.title = title;
+    }
     row.append(td);
+}
+
+// A user GitHub would not count on some days has at least these counts.
+function count(row, user, value) {
+    if (user.missing_days) {
+        const days = user.missing_days === 1 ? "1 day" : `${user.missing_days} days`;
+        cell(row, `≥ ${NUMBER.format(value)}`, "num", `GitHub would not count ${days} of this user's activity`);
+    } else {
+        cell(row, NUMBER.format(value), "num");
+    }
 }
 
 function userCell(row, user) {
@@ -70,8 +83,8 @@ function render() {
         cell(row, user.location ?? "");
         cell(row, user.company ?? "");
         cell(row, NUMBER.format(user.followers), "num");
-        cell(row, NUMBER.format(user.public), "num");
-        cell(row, NUMBER.format(user.private), "num");
+        count(row, user, user.public);
+        count(row, user, user.private);
         body.append(row);
     }
     document.getElementById("rows").replaceChildren(body);

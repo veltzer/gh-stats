@@ -73,33 +73,58 @@ def test_search_stops_at_the_limit() -> None:
     assert len(users) == 50
 
 
-class FakeBatch:
-    """Answers contribution lookups; batches larger than max_size fail like a GitHub timeout."""
+START = dt.datetime(2025, 1, 1, tzinfo=dt.UTC)
+PERIOD = (START, START + dt.timedelta(days=365))
 
-    def __init__(self, max_size: int, gone: frozenset[str] = frozenset()) -> None:
+
+class FakeBatch:
+    """Answers contribution lookups: one contribution per user per day of the period.
+
+    Batches larger than max_size fail like a GitHub timeout. For the users in
+    heavy, GitHub refuses any period longer than max_days or containing a
+    day in refused, like RESOURCE_LIMITS_EXCEEDED.
+    """
+
+    def __init__(
+        self,
+        max_size: int,
+        gone: frozenset[str] = frozenset(),
+        heavy: frozenset[str] = frozenset(),
+        max_days: int = 365,
+        refused: frozenset[dt.date] = frozenset(),
+    ) -> None:
         self.max_size = max_size
         self.gone = gone
+        self.heavy = heavy
+        self.max_days = max_days
+        self.refused = refused
         self.sizes: list[int] = []
 
-    def __call__(self, ids: list[str]) -> dict[str, dict[str, Any] | None]:
+    def __call__(self, ids: list[str], period: collect.Period) -> dict[str, collect.Counts | None]:
         self.sizes.append(len(ids))
         if len(ids) > self.max_size:
             raise ghapi.TransientError("timeout")
-        return {i: None if i in self.gone else {"n": i} for i in ids}
+        start, end = period
+        days = (end - start).days
+        if self.heavy.intersection(ids):
+            covered = {(start + dt.timedelta(days=d)).date() for d in range(days)}
+            if days > self.max_days or covered & self.refused:
+                raise collect.ResourceLimitError("too much")
+        return {i: None if i in self.gone else {"total": days, "private": 0} for i in ids}
 
 
 def test_contributions_come_back_for_every_id() -> None:
     ids = [str(i) for i in range(25)]
     fake = FakeBatch(max_size=10)
-    result = collect.fetch_contributions(fake, ids, 1)
-    assert result == {i: {"n": i} for i in ids}
+    result = collect.fetch_contributions(fake, ids, PERIOD, 1)
+    assert result == {i: {"total": 365, "private": 0} for i in ids}
     assert fake.sizes == [10, 10, 5]
 
 
 def test_failing_batches_are_halved() -> None:
     ids = [str(i) for i in range(10)]
     fake = FakeBatch(max_size=3)
-    result = collect.fetch_contributions(fake, ids, 1)
+    result = collect.fetch_contributions(fake, ids, PERIOD, 1)
     assert set(result) == set(ids)
     assert fake.sizes == [10, 5, 2, 3, 5, 2, 3]
 
@@ -107,8 +132,8 @@ def test_failing_batches_are_halved() -> None:
 def test_workers_share_the_ids_and_results_merge() -> None:
     ids = [str(i) for i in range(47)]
     fake = FakeBatch(max_size=10)
-    result = collect.fetch_contributions(fake, ids, 3)
-    assert result == {i: {"n": i} for i in ids}
+    result = collect.fetch_contributions(fake, ids, PERIOD, 3)
+    assert result == {i: {"total": 365, "private": 0} for i in ids}
     assert sum(fake.sizes) == 47
 
 
@@ -116,12 +141,26 @@ def test_a_single_user_that_keeps_failing_fails_the_run(monkeypatch: pytest.Monk
     monkeypatch.setattr(collect, "RETRY_WAIT", 0)
     fake = FakeBatch(max_size=0)
     with pytest.raises(RuntimeError, match=f"lookup failed {collect.RETRIES} times"):
-        collect.fetch_contributions(fake, ["x"], 1)
+        collect.fetch_contributions(fake, ["x"], PERIOD, 1)
     assert fake.sizes == [1] * collect.RETRIES
 
 
-def contribution(total: int, private: int) -> dict[str, Any]:
-    return {"contributionCalendar": {"totalContributions": total}, "restrictedContributionsCount": private}
+def test_a_user_too_heavy_for_a_year_is_counted_in_parts() -> None:
+    fake = FakeBatch(max_size=10, heavy=frozenset({"h"}), max_days=40)
+    result = collect.fetch_contributions(fake, ["a", "h"], PERIOD, 1)
+    # the pair fails as a whole, so each is then looked up alone
+    assert result == {user: {"total": 365, "private": 0, "missing_days": 0} for user in ("a", "h")}
+
+
+def test_days_github_refuses_even_alone_are_left_out() -> None:
+    refused = frozenset({dt.date(2025, 3, 3), dt.date(2025, 7, 7)})
+    fake = FakeBatch(max_size=10, heavy=frozenset({"h"}), refused=refused)
+    result = collect.fetch_contributions(fake, ["h"], PERIOD, 1)
+    assert result == {"h": {"total": 363, "private": 0, "missing_days": 2}}
+
+
+def contribution(total: int, private: int, missing_days: int = 0) -> collect.Counts:
+    return {"total": total, "private": private, "missing_days": missing_days}
 
 
 def test_rank_orders_by_public_contributions_and_drops_vanished_users() -> None:
@@ -131,11 +170,12 @@ def test_rank_orders_by_public_contributions_and_drops_vanished_users() -> None:
         {"id": "c", "login": "c", "followers": 9},
         {"id": "d", "login": "D", "followers": 9},
     ]
-    contributions = {"a": contribution(100, 90), "b": contribution(50, 0), "c": None, "d": contribution(10, 0)}
+    contributions = {"a": contribution(100, 90), "b": contribution(50, 0), "c": None, "d": contribution(10, 0, 3)}
     ranked, vanished = collect.rank(users, contributions)
     # a and D tie on 10 public contributions; D has more followers
     assert [entry["login"] for entry in ranked] == ["b", "D", "a"]
     assert ranked[2] == {"login": "a", "followers": 5, "public": 10, "private": 90}
+    assert ranked[1]["missing_days"] == 3
     assert vanished == ["c"]
 
 
