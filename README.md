@@ -23,12 +23,13 @@ however much they contribute. This one lists everyone.
 2. **Count contributions.** Each user's `contributionsCollection` for the
    365 days before the run's day, ten users per GraphQL request, three requests in flight: larger requests run past the
    ~10 seconds GitHub allows a query. A request that fails anyway is halved
-   and retried, down to a single user; a single user that fails five times
-   fails the run. For a few users with enormous activity (say, hundreds of
-   repositories created in a day) GitHub refuses to count a whole year
-   (`RESOURCE_LIMITS_EXCEEDED`). Their year is counted in halves, down to
-   single days; a day GitHub refuses even alone is left out, and the page
-   shows that user's counts as "≥".
+   and retried, down to a single user. For a few users GitHub fails to
+   count a whole year every time, however often it is asked
+   (`RESOURCE_LIMITS_EXCEEDED`, or "Something went wrong while executing
+   your query"). Their year is counted in halves, down to single days; a
+   day GitHub fails on even alone is left out, and the page shows that
+   user's counts as "≥". More than 30 days left out of one user means GitHub
+   is failing in general, and the run fails rather than publish holes.
 3. **Write** `data/<country>.json`, every user sorted by public
    contributions, and `data/index.json`.
 

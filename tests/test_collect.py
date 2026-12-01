@@ -84,6 +84,7 @@ def test_search_fails_when_one_day_exceeds_the_cap() -> None:
 
 def test_search_retries_a_page_that_fails_in_passing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(collect, "RETRY_WAIT", 0)
+    monkeypatch.setattr(collect, "PERIOD_WAIT", 0)
     users = collect.search_users(Flaky(FakeSearch({DAY: 250}), 2), "q", DAY, DAY, None)
     assert len(users) == 250
 
@@ -113,12 +114,14 @@ class FakeBatch:
         heavy: frozenset[str] = frozenset(),
         max_days: int = 365,
         refused: frozenset[dt.date] = frozenset(),
+        error: type[ghapi.TransientError] = collect.ResourceLimitError,
     ) -> None:
         self.max_size = max_size
         self.gone = gone
         self.heavy = heavy
         self.max_days = max_days
         self.refused = refused
+        self.error = error
         self.sizes: list[int] = []
 
     def __call__(self, ids: list[str], period: collect.Period) -> dict[str, collect.Counts | None]:
@@ -130,7 +133,7 @@ class FakeBatch:
         if self.heavy.intersection(ids):
             covered = {(start + dt.timedelta(days=d)).date() for d in range(days)}
             if days > self.max_days or covered & self.refused:
-                raise collect.ResourceLimitError("too much")
+                raise self.error("too much")
         return {i: None if i in self.gone else {"total": days, "private": 0} for i in ids}
 
 
@@ -158,12 +161,21 @@ def test_workers_share_the_ids_and_results_merge() -> None:
     assert sum(fake.sizes) == 47
 
 
-def test_a_single_user_that_keeps_failing_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_user_github_fails_on_every_day_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(collect, "RETRY_WAIT", 0)
+    monkeypatch.setattr(collect, "PERIOD_WAIT", 0)
     fake = FakeBatch(max_size=0)
-    with pytest.raises(RuntimeError, match=f"lookup failed {collect.RETRIES} times"):
+    with pytest.raises(RuntimeError, match=f"would not count over {collect.MAX_MISSING_DAYS} days"):
         collect.fetch_contributions(fake, ["x"], PERIOD, 1)
-    assert fake.sizes == [1] * collect.RETRIES
+
+
+def test_a_period_that_keeps_failing_in_passing_is_split(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(collect, "RETRY_WAIT", 0)
+    monkeypatch.setattr(collect, "PERIOD_WAIT", 0)
+    refused = frozenset({dt.date(2025, 11, 20)})
+    fake = FakeBatch(max_size=10, heavy=frozenset({"h"}), refused=refused, error=ghapi.TransientError)
+    result = collect.fetch_contributions(fake, ["h"], PERIOD, 1)
+    assert result == {"h": {"total": 364, "private": 0, "missing_days": 1}}
 
 
 def test_a_user_too_heavy_for_a_year_is_counted_in_parts() -> None:
@@ -207,6 +219,7 @@ def test_dedupe_keeps_first_occurrence() -> None:
 
 def test_one_failing_worker_stops_the_others(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(collect, "RETRY_WAIT", 0)
+    monkeypatch.setattr(collect, "PERIOD_WAIT", 0)
     calls: list[list[str]] = []
 
     def batch(ids: list[str], period: collect.Period) -> dict[str, collect.Counts | None]:
@@ -220,7 +233,7 @@ def test_one_failing_worker_stops_the_others(monkeypatch: pytest.MonkeyPatch) ->
     share0 = ["bad", *[f"a{i}" for i in range(999)]]
     share1 = [f"b{i}" for i in range(1000)]
     ordered = [user for pair in zip(share0, share1, strict=True) for user in pair]
-    with pytest.raises(RuntimeError, match="lookup failed"):
+    with pytest.raises(RuntimeError, match="would not count"):
         collect.fetch_contributions(batch, ordered, PERIOD, 2)
     # Without the stop, both workers would finish: about 200 good batches.
     assert len([c for c in calls if "bad" not in c]) < 100

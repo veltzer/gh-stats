@@ -11,9 +11,10 @@ For each [[country]] in gh_stats.toml:
    request: a request asking for more often runs past the ~10 seconds
    GitHub allows a query and comes back empty. A request that still fails
    is halved and retried, down to a single user. For a few users with
-   enormous activity GitHub refuses to count a whole year at all
-   (RESOURCE_LIMITS_EXCEEDED); their year is counted in halves, down to
-   single days, and a day GitHub still refuses is left out and reported.
+   enormous activity GitHub fails to count a whole year at all, every time
+   (RESOURCE_LIMITS_EXCEEDED, or "Something went wrong"); their year is
+   counted in halves, down to single days, and a day GitHub still fails on
+   is left out and reported.
 3. Write <out>/data/<key>.json, every user sorted by public contributions,
    and <out>/data/index.json listing the countries.
 
@@ -55,6 +56,16 @@ FIRST_DAY = dt.date(2007, 10, 1)
 # many seconds apart, before the run fails.
 RETRIES = 5
 RETRY_WAIT = 30
+# One user's period is tried this many times, this many seconds apart,
+# before it is split (or, at a single day, left out). The failures that
+# reach a single user are mostly tied to the period and repeat however long
+# one waits: passing ones were already retried by halving the batch.
+PERIOD_ATTEMPTS = 2
+PERIOD_WAIT = 5
+# More days than this left out of one user means GitHub is failing in
+# general, not on that user's history: the run fails rather than publish
+# counts with holes in them.
+MAX_MISSING_DAYS = 30
 PROGRESS_EVERY = 100
 
 SEARCH_QUERY = """
@@ -104,6 +115,10 @@ type BatchFn = Callable[[list[str], Period], dict[str, Counts | None]]
 
 class ResourceLimitError(ghapi.TransientError):
     """GitHub refused to count this much activity in one query; a shorter period may pass."""
+
+
+class RetriesExhaustedError(RuntimeError):
+    """A request kept failing in a way that looked passing."""
 
 
 def search_query(terms: list[str]) -> str:
@@ -190,21 +205,24 @@ def _fetch_share(batch_fn: BatchFn, period: Period, ids: list[str], stop: thread
 
 
 def _single(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
-    """One user, cutting the period in halves where GitHub refuses to count it whole.
+    """One user, cutting the period in halves where GitHub keeps failing to count it whole.
 
-    A day GitHub refuses even alone is left out and counted in missing_days.
+    A day GitHub fails on even alone is left out and counted in missing_days.
     """
     counts = {"total": 0, "private": 0, "missing_days": 0}
     windows = [period]
     while windows:
         start, end = windows.pop()
+        days = (end - start).days
+        what = f"user {user_id} {start.date()}..{end.date()}"
         try:
-            found = _retry(functools.partial(_one, batch_fn, user_id, (start, end)), f"user {user_id}")
-        except ResourceLimitError:
-            days = (end - start).days
+            found = _retry(functools.partial(_one, batch_fn, user_id, (start, end)), what, PERIOD_ATTEMPTS, PERIOD_WAIT)
+        except (ResourceLimitError, RetriesExhaustedError) as error:
             if days <= 1:
-                logger.info("user %s: GitHub will not count %s, left out", user_id, start.date())
+                logger.info("user %s: GitHub will not count %s (%s), left out", user_id, start.date(), error)
                 counts["missing_days"] += 1
+                if counts["missing_days"] > MAX_MISSING_DAYS:
+                    raise RuntimeError(f"user {user_id}: GitHub would not count over {MAX_MISSING_DAYS} days, last: {error}") from error
                 continue
             middle = start + dt.timedelta(days=days // 2)
             # Pushed so the earlier half is read first.
@@ -221,18 +239,18 @@ def _one(batch_fn: BatchFn, user_id: str, period: Period) -> Counts | None:
     return batch_fn([user_id], period)[user_id]
 
 
-def _retry[T](call: Callable[[], T], what: str) -> T:
-    """call(), retried when GitHub fails in passing; ResourceLimitError is the caller's to handle."""
-    for attempt in range(1, RETRIES + 1):
+def _retry[T](call: Callable[[], T], what: str, attempts: int = RETRIES, wait: int = RETRY_WAIT) -> T:
+    """call(), tried up to attempts times while GitHub fails in passing; ResourceLimitError is the caller's to handle."""
+    for attempt in range(1, attempts + 1):
         try:
             return call()
         except ResourceLimitError:
             raise
         except ghapi.TransientError as error:
-            if attempt == RETRIES:
-                raise RuntimeError(f"{what}: lookup failed {RETRIES} times, last: {error}") from error
-            logger.info("%s failed (%s), retry %d in %ds", what, error, attempt, RETRY_WAIT)
-            time.sleep(RETRY_WAIT)
+            if attempt == attempts:
+                raise RetriesExhaustedError(f"{what}: lookup failed {attempts} times, last: {error}") from error
+            logger.info("%s failed (%s), retry %d in %ds", what, error, attempt, wait)
+            time.sleep(wait)
     raise AssertionError("unreachable")
 
 
