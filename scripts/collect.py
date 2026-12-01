@@ -132,8 +132,10 @@ def fetch_contributions(batch_fn: BatchFn, ids: list[str], workers: int) -> dict
     """Contributions for every id, the ids dealt out to workers that each send one request at a time.
 
     A request for active users takes GitHub up to ~6 seconds, so one at a time
-    a country of 30,000 users would take longer than a job may run; a few in
-    parallel leave the hourly rate limit as the only bound.
+    a country of 30,000 users would take most of the 6 hours a job may run.
+    Three in parallel take about two hours. More do not help: GitHub's
+    secondary rate limit caps the server time a token may use per minute,
+    and five in parallel hit it (HTTP 403) within a minute.
     """
     shares = [ids[i::workers] for i in range(workers)]
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:

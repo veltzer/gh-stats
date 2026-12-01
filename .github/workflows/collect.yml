@@ -18,7 +18,7 @@ name: collect
 permissions: {}
 
 # A manual run while the weekly one is going waits for it rather than
-# killing three hours of work.
+# killing two hours of work.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -27,6 +27,10 @@ jobs:
   collect:
     name: collect
     runs-on: ubuntu-26.04
+    # GH_STATS_TOKEN is a secret of this environment, not of the repository,
+    # so this job is the only one that can read it.
+    environment:
+      name: collect
     permissions:
       contents: read  # check out the repository
     steps:
@@ -48,11 +52,14 @@ jobs:
         rsconstruct tool install machine
         rsconstruct tool install project
     - name: collect
-      # The job's own token reads public profiles; its GraphQL budget is
-      # 1,000 points an hour, which collect.py waits out when it runs dry.
+      # A fine-grained personal access token with read-only access to public
+      # repositories and no permissions. The job's own token would do, but
+      # its GraphQL budget is 1,000 points an hour against the 5,000 of a
+      # personal one, and a run needs about 4,000: two hours instead of
+      # four. The original lives in pass(1) at keys/github.com.gh-stats.
       run: .venv/bin/python scripts/collect.py --out out/site
       env:
-        GH_TOKEN: ${{ github.token }}
+        GH_TOKEN: ${{ secrets.GH_STATS_TOKEN }}
     - name: assemble the site
       run: cp web/index.html web/app.js web/style.css out/site/
     - uses: actions/upload-pages-artifact@v5

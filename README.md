@@ -21,7 +21,7 @@ however much they contribute. This one lists everyone.
    query is cut into account-creation date ranges, halved until every range
    holds at most 1,000 users, and each range is read in full.
 2. **Count contributions.** Each user's `contributionsCollection` for the
-   last year, ten users per GraphQL request: larger requests run past the
+   last year, ten users per GraphQL request, three requests in flight: larger requests run past the
    ~10 seconds GitHub allows a query. A request that fails anyway is halved
    and retried, down to a single user; a single user that fails five times
    fails the run.
@@ -37,12 +37,25 @@ a sortable, filterable table of every user.
 ## Running it
 
 `.github/workflows/collect.yml` runs every Sunday and on demand ("Run
-workflow" on the Actions tab). It collects with the workflow's own
-`GITHUB_TOKEN`, so no secret is stored anywhere: that token has a GraphQL
-budget of 1,000 points an hour, and a run of ~35,000 users needs about
-4,000, so a run takes 3-4 hours, waiting out the budget as it goes, within
-the 6-hour limit of a GitHub-hosted job. It then deploys `web/` and the data
-to GitHub Pages. `build.yml`, run on every push, only checks the code.
+workflow" on the Actions tab), and deploys `web/` and the data to GitHub
+Pages. `build.yml`, run on every push, only checks the code.
+
+It collects with a fine-grained personal access token, the secret
+`GH_STATS_TOKEN` of the repository's `collect` environment (so only the
+collect job can read it): read-only access to public repositories, no
+permissions, since everything it reads is public. The original is in pass(1)
+at `keys/github.com.gh-stats`. A personal token may spend 5,000 GraphQL
+points an hour, and a run of ~35,000 users needs about 4,000. What bounds a
+run is GitHub's secondary limit on server time per minute: three requests in
+flight stay under it, at ~1,700 requests an hour, so a run takes about two
+hours. (The workflow's own `GITHUB_TOKEN` would need no secret, but its
+1,000 points an hour would stretch a run to about 4 hours, close to the
+6-hour limit of a job.) To replace
+the token:
+
+```bash
+pass show keys/github.com.gh-stats | head -n 1 | gh secret set GH_STATS_TOKEN --env collect --repo veltzer/gh-stats
+```
 
 To try it locally, inside the repo's venv:
 

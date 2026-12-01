@@ -3,10 +3,11 @@
 Every query this project sends asks for rateLimit alongside its data, so the
 client always knows how many points are left in the hour. When they run out
 it sleeps until GitHub resets them, so a long collection finishes instead of
-failing in its third hour. When GitHub's secondary limit (too many requests
-too fast) answers 403 or 429, it waits as long as the response asks.
+failing in its second hour. When GitHub's secondary limit (too much server
+time in a minute) answers 403 or 429, it waits as long as the response asks;
+any other 403 (a token without access) fails at once.
 
-The token comes from GH_TOKEN: in GitHub Actions the workflow's own token,
+The token comes from GH_TOKEN: in GitHub Actions the GH_STATS_TOKEN secret,
 on a laptop `GH_TOKEN=$(gh auth token)`.
 """
 
@@ -56,7 +57,11 @@ class Client:
 
     @classmethod
     def from_env(cls) -> Client:
-        return cls(os.environ["GH_TOKEN"])
+        token = os.environ["GH_TOKEN"]
+        if not token:
+            # What an unset Actions secret looks like: GH_TOKEN set to "".
+            raise RuntimeError("GH_TOKEN is empty (in Actions: is the collect environment's GH_STATS_TOKEN secret set?)")
+        return cls(token)
 
     def query(self, text: str, variables: dict[str, Any]) -> dict[str, Any]:
         """Run a query whose top level includes RATE_LIMIT_FIELDS.
@@ -105,14 +110,15 @@ class Client:
                 body: dict[str, Any] = json.load(response)
                 return body
         except urllib.error.HTTPError as error:
-            if error.code in {403, 429}:
+            text = error.read().decode(errors="replace")
+            if error.code in {403, 429} and ("rate limit" in text.lower() or "Retry-After" in error.headers):
                 wait = int(error.headers.get("Retry-After", SECONDARY_WAIT))
                 logger.info("secondary rate limit (HTTP %d), sleeping %ds", error.code, wait)
                 time.sleep(wait)
                 return None
             if error.code in TRANSIENT_STATUSES:
                 raise TransientError(f"HTTP {error.code}") from error
-            raise
+            raise RuntimeError(f"HTTP {error.code} from GitHub: {text}") from error
         except TimeoutError as error:
             raise TransientError("socket timeout") from error
 
