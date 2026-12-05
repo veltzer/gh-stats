@@ -29,6 +29,13 @@ function count(row, user, value) {
     }
 }
 
+function sub(parent, text, className) {
+    const span = document.createElement("span");
+    span.className = className;
+    span.textContent = text;
+    parent.append(span);
+}
+
 function userCell(row, user) {
     const td = document.createElement("td");
     const box = document.createElement("div");
@@ -43,10 +50,13 @@ function userCell(row, user) {
     link.textContent = user.login;
     text.append(link);
     if (user.name) {
-        const name = document.createElement("span");
-        name.className = "sub";
-        name.textContent = user.name;
-        text.append(name);
+        sub(text, user.name, "sub");
+    }
+    // Shown only where the Location and Company columns do not fit.
+    for (const value of [user.location, user.company]) {
+        if (value) {
+            sub(text, value, "sub folded");
+        }
     }
     box.append(img, text);
     td.append(box);

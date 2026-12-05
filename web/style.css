@@ -43,10 +43,28 @@ a {
     color: var(--accent);
 }
 
+/* Fixed layout: the columns are sized here and not by their content, so one
+   user's 70-character URL of a company cannot push the table off the page. */
 table {
     width: 100%;
     border-collapse: collapse;
+    table-layout: fixed;
     font-variant-numeric: tabular-nums;
+}
+
+/* The number columns are as wide as their largest value and heading; User,
+   Location and Company share what is left. */
+th:nth-child(1) {
+    width: 5rem;
+}
+
+th:nth-child(5) {
+    width: 7.5rem;
+}
+
+th:nth-child(6),
+th:nth-child(7) {
+    width: 6.5rem;
 }
 
 th,
@@ -55,6 +73,7 @@ td {
     border-bottom: 1px solid var(--line);
     text-align: left;
     vertical-align: middle;
+    overflow-wrap: anywhere;
 }
 
 thead th {
@@ -89,12 +108,60 @@ th button[aria-sort="ascending"]::after {
 }
 
 .user img {
+    flex: none;
     width: 2rem;
     height: 2rem;
     border-radius: 50%;
 }
 
+/* Lets the text beside the avatar wrap instead of widening the cell. */
+.user div {
+    min-width: 0;
+}
+
 .sub {
     display: block;
     font-size: 0.85em;
+}
+
+/* The location and company under the user's name, for the screens too narrow
+   for the Location and Company columns. */
+.folded {
+    display: none;
+}
+
+@media (width < 70rem) {
+    th:nth-child(3),
+    td:nth-child(3),
+    th:nth-child(4),
+    td:nth-child(4) {
+        display: none;
+    }
+
+    .folded {
+        display: block;
+    }
+}
+
+/* A phone has room for the user and two numbers: Followers and Private go. */
+@media (width < 40rem) {
+    th:nth-child(5),
+    td:nth-child(5),
+    th:nth-child(7),
+    td:nth-child(7) {
+        display: none;
+    }
+
+    th:nth-child(1) {
+        width: 4.25rem;
+    }
+
+    th:nth-child(6) {
+        width: 5.5rem;
+    }
+
+    th,
+    td {
+        padding: 0.3rem 0.25rem;
+    }
 }
