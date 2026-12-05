@@ -1,11 +1,10 @@
 ---
 # Collects the rankings and publishes them to GitHub Pages, once a week.
 #
-# This is the only workflow that deploys the site. build.yml (the fleet's
-# shared one) runs on every push and only checks the code: a collection
-# takes hours, far too long for a build. A change to the page reaches the
-# site at the next weekly run, or at once with "Run workflow" on the Actions
-# tab.
+# build.yml (the fleet's shared one) runs on every push and only checks the
+# code: a collection takes hours, far too long for a build. A change to the
+# page alone does not wait for this: page.yml publishes it at once, with the
+# data the site already has.
 name: collect
 "on":
   schedule:
@@ -18,9 +17,10 @@ name: collect
 permissions: {}
 
 # A manual run while the weekly one is going waits for it rather than
-# killing two hours of work.
+# killing two hours of work. page.yml is in the same group, so the two never
+# deploy over each other.
 concurrency:
-  group: ${{ github.workflow }}
+  group: collect
   cancel-in-progress: false
 
 jobs:

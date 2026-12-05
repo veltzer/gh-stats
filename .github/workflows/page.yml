@@ -1,0 +1,68 @@
+---
+# Publishes a change to the page (web/) at once, with the data the site
+# already has.
+#
+# collect.yml is what makes the data, and it takes hours. This one takes the
+# data files off the live site, puts the current web/ beside them and
+# deploys that, so a change to the layout does not wait for a collection.
+name: page
+"on":
+  push:
+    branches:
+    - master
+    paths:
+    - web/**
+  workflow_dispatch: {}
+
+# Nothing by default: each job asks for exactly what it uses.
+permissions: {}
+
+# The same group as collect.yml: a collection checked web/ out when it
+# started, so deploying after it would put the old page back. This waits for
+# a running collection and then publishes the new page with the new data.
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  page:
+    name: page
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read  # check out the repository
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        # Nothing here needs the token after the checkout.
+        persist-credentials: false
+    - name: fetch the published data
+      # Every file index.json names. A file that is missing or is not JSON
+      # fails the run: the site keeps what it has rather than lose its data.
+      run: |
+        site="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+        mkdir -p out/site/data
+        curl --fail --silent --show-error --location --output out/site/data/index.json "${site}/data/index.json"
+        jq --raw-output '.[].key' out/site/data/index.json |
+        while read -r key; do
+          curl --fail --silent --show-error --location --output "out/site/data/${key}.json" "${site}/data/${key}.json"
+          jq --exit-status '.users | length > 0' "out/site/data/${key}.json"
+        done
+    - name: assemble the site
+      run: cp web/index.html web/app.js web/style.css out/site/
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: out/site
+
+  deploy:
+    name: deploy
+    needs: page
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write  # publish the site
+      id-token: write  # prove to Pages that this run is the deployment
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - uses: actions/deploy-pages@v5
+      id: deployment

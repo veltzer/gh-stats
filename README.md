@@ -45,6 +45,11 @@ a sortable, filterable table of every user.
 workflow" on the Actions tab), and deploys `web/` and the data to GitHub
 Pages. `build.yml`, run on every push, only checks the code.
 
+A change to the page does not wait for a collection: `page.yml` runs on
+every push that touches `web/` (and on demand), takes the data files off the
+live site, puts the current `web/` beside them and deploys that, in under a
+minute.
+
 It collects with a fine-grained personal access token, the secret
 `GH_STATS_TOKEN` of the repository's `collect` environment (so only the
 collect job can read it): read-only access to public repositories, no
