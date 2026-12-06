@@ -4,6 +4,10 @@
 // every other column starts with the largest value.
 const ASCENDING_FIRST = new Set(["rank", "login", "location", "company"]);
 const NUMBER = new Intl.NumberFormat("en");
+// The table holds this many rows: the first ones of the current order and
+// filter. A row for each of a country's tens of thousands of users takes the
+// browser many seconds to build and lay out.
+const SHOWN = 100;
 
 const state = { users: [], key: "rank", ascending: true, filter: "" };
 
@@ -85,8 +89,11 @@ function render() {
         ? state.users.filter((user) => user.haystack.includes(needle))
         : state.users.slice();
     shown.sort(compare);
+    const matching = needle ? `${NUMBER.format(shown.length)} matching users` : `${NUMBER.format(shown.length)} users`;
+    document.getElementById("shown").textContent =
+        shown.length > SHOWN ? `Showing the first ${SHOWN} of ${matching}; filter or sort to see others.` : `Showing ${matching}.`;
     const body = document.createDocumentFragment();
-    for (const user of shown) {
+    for (const user of shown.slice(0, SHOWN)) {
         const row = document.createElement("tr");
         cell(row, NUMBER.format(user.rank), "num");
         userCell(row, user);

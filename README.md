@@ -37,7 +37,9 @@ however much they contribute. This one lists everyone.
 `restrictedContributionsCount`, the part made in private repositories.
 
 The page (`web/`) is static HTML, CSS and JavaScript that loads that JSON:
-a sortable, filterable table of every user.
+a sortable, filterable table. It shows the first 100 users of the current
+order and filter, since a row for each of a country's tens of thousands of
+users takes a browser many seconds to draw; the filter searches all of them.
 
 ## Running it
 
