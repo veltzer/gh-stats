@@ -7,6 +7,10 @@ const NUMBER = new Intl.NumberFormat("en");
 
 const state = { users: [], key: "rank", ascending: true, filter: "" };
 
+// ?user=<login> in the address marks that user's row, so a link from a
+// user's own site can point at their place in the table.
+const MARKED = new URLSearchParams(location.search).get("user")?.toLowerCase() ?? "";
+
 function cell(row, text, className, title) {
     const td = document.createElement("td");
     td.textContent = text;
@@ -88,6 +92,9 @@ function render() {
     const body = document.createDocumentFragment();
     for (const user of shown) {
         const row = document.createElement("tr");
+        if (user.login.toLowerCase() === MARKED) {
+            row.className = "marked";
+        }
         cell(row, NUMBER.format(user.rank), "num");
         userCell(row, user);
         cell(row, user.location ?? "");
@@ -131,6 +138,7 @@ async function load(key) {
     document.getElementById("summary").textContent =
         `The first ${NUMBER.format(data.users.length)} of ${NUMBER.format(data.total)} users${period}, collected ${day(data.generated)}${partial}.`;
     render();
+    document.querySelector("tr.marked")?.scrollIntoView({ block: "center" });
 }
 
 async function main() {

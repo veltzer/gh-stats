@@ -43,6 +43,11 @@ filterable table of the first 100 users. It loads only
 download and tens of thousands of rows to draw; that file stays on the site
 for whoever wants all of it.
 
+`?user=<login>` in the address highlights that user's row and scrolls to it
+(<https://veltzer.github.io/gh-stats/?user=veltzer>), for a link from a
+user's own site to their place in the table. It marks only a user who is
+among the first 100.
+
 ## Running it
 
 `.github/workflows/collect.yml` runs every Sunday and on demand ("Run
