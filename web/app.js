@@ -4,10 +4,6 @@
 // every other column starts with the largest value.
 const ASCENDING_FIRST = new Set(["rank", "login", "location", "company"]);
 const NUMBER = new Intl.NumberFormat("en");
-// The table holds this many rows: the first ones of the current order and
-// filter. A row for each of a country's tens of thousands of users takes the
-// browser many seconds to build and lay out.
-const SHOWN = 100;
 
 const state = { users: [], key: "rank", ascending: true, filter: "" };
 
@@ -89,11 +85,8 @@ function render() {
         ? state.users.filter((user) => user.haystack.includes(needle))
         : state.users.slice();
     shown.sort(compare);
-    const matching = needle ? `${NUMBER.format(shown.length)} matching users` : `${NUMBER.format(shown.length)} users`;
-    document.getElementById("shown").textContent =
-        shown.length > SHOWN ? `Showing the first ${SHOWN} of ${matching}; filter or sort to see others.` : `Showing ${matching}.`;
     const body = document.createDocumentFragment();
-    for (const user of shown.slice(0, SHOWN)) {
+    for (const user of shown) {
         const row = document.createElement("tr");
         cell(row, NUMBER.format(user.rank), "num");
         userCell(row, user);
@@ -118,10 +111,12 @@ function day(iso) {
     return iso.slice(0, 10);
 }
 
+// data/<key>.top.json holds the first users of the ranking (scripts/top.py);
+// the file of all of them is megabytes and is not loaded.
 async function load(key) {
-    const response = await fetch(`data/${key}.json`);
+    const response = await fetch(`data/${key}.top.json`);
     if (!response.ok) {
-        throw new Error(`data/${key}.json: HTTP ${response.status}`);
+        throw new Error(`data/${key}.top.json: HTTP ${response.status}`);
     }
     const data = await response.json();
     state.users = data.users.map((user, index) => ({
@@ -134,7 +129,7 @@ async function load(key) {
     const period = data.period ? `, contributions from ${day(data.period.from)} to ${day(data.period.to)}` : "";
     const partial = data.limit === null ? "" : ` (a trial run, stopped at ${data.limit} users)`;
     document.getElementById("summary").textContent =
-        `${NUMBER.format(data.users.length)} users${period}, collected ${day(data.generated)}${partial}.`;
+        `The first ${NUMBER.format(data.users.length)} of ${NUMBER.format(data.total)} users${period}, collected ${day(data.generated)}${partial}.`;
     render();
 }
 

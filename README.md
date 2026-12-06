@@ -31,15 +31,17 @@ however much they contribute. This one lists everyone.
    user's counts as "≥". More than 30 days left out of one user means GitHub
    is failing in general, and the run fails rather than publish holes.
 3. **Write** `data/<country>.json`, every user sorted by public
-   contributions, and `data/index.json`.
+   contributions, `data/<country>.top.json`, the first 100 of them
+   (`scripts/top.py`), and `data/index.json`.
 
 *Public contributions* are the profile calendar's total minus
 `restrictedContributionsCount`, the part made in private repositories.
 
-The page (`web/`) is static HTML, CSS and JavaScript that loads that JSON:
-a sortable, filterable table. It shows the first 100 users of the current
-order and filter, since a row for each of a country's tens of thousands of
-users takes a browser many seconds to draw; the filter searches all of them.
+The page (`web/`) is static HTML, CSS and JavaScript: a sortable,
+filterable table of the first 100 users. It loads only
+`data/<country>.top.json`, since the file of everyone is megabytes to
+download and tens of thousands of rows to draw; that file stays on the site
+for whoever wants all of it.
 
 ## Running it
 
@@ -49,8 +51,8 @@ Pages. `build.yml`, run on every push, only checks the code.
 
 A change to the page does not wait for a collection: `page.yml` runs on
 every push that touches `web/` (and on demand), takes the data files off the
-live site, puts the current `web/` beside them and deploys that, in under a
-minute.
+live site, makes the top-100 files from them again, puts the current `web/`
+beside them and deploys that, in under a minute.
 
 It collects with a fine-grained personal access token, the secret
 `GH_STATS_TOKEN` of the repository's `collect` environment (so only the

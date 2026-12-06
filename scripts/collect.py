@@ -16,7 +16,8 @@ For each [[country]] in gh_stats.toml:
    counted in halves, down to single days, and a day GitHub still fails on
    is left out and reported.
 3. Write <out>/data/<key>.json, every user sorted by public contributions,
-   and <out>/data/index.json listing the countries.
+   <out>/data/<key>.top.json, the first of them (what the page loads, see
+   top.py), and <out>/data/index.json listing the countries.
 
 Public contributions are the year's total minus restrictedContributionsCount,
 the contributions made in private repositories (counted only for users who
@@ -39,6 +40,7 @@ import tomllib
 from typing import TYPE_CHECKING, Any
 
 import ghapi
+import top
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -375,6 +377,7 @@ def main() -> None:
         index.append({"key": result["key"], "name": result["name"], "users": len(result["users"]), "generated": result["generated"]})
         logger.info("%s: %d users written (%d vanished)", country["name"], len(result["users"]), len(result["vanished"]))
     (data_dir / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1))
+    top.write_top(data_dir)
     logger.info("done: %d requests, %d points", client.requests, client.points)
 
 

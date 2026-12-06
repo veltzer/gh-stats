@@ -1,6 +1,6 @@
 ---
-# Publishes a change to the page (web/) at once, with the data the site
-# already has.
+# Publishes a change to the page (web/, scripts/top.py) at once, with the
+# data the site already has.
 #
 # collect.yml is what makes the data, and it takes hours. This one takes the
 # data files off the live site, puts the current web/ beside them and
@@ -12,6 +12,7 @@ name: page
     - master
     paths:
     - web/**
+    - scripts/top.py
   workflow_dispatch: {}
 
 # Nothing by default: each job asks for exactly what it uses.
@@ -47,6 +48,10 @@ jobs:
           curl --fail --silent --show-error --location --output "out/site/data/${key}.json" "${site}/data/${key}.json"
           jq --exit-status '.users | length > 0' "out/site/data/${key}.json"
         done
+    - name: write the files the page loads
+      # Made here from the data just fetched, not fetched too: a change to
+      # what scripts/top.py writes is then published without a collection.
+      run: python3 scripts/top.py out/site/data
     - name: assemble the site
       run: cp web/index.html web/app.js web/style.css out/site/
     - uses: actions/upload-pages-artifact@v5

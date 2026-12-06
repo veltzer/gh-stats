@@ -24,6 +24,7 @@ src_dirs = ["tests"]
 dep_inputs = [
     "scripts/collect.py",
     "scripts/ghapi.py",
+    "scripts/top.py",
 ]
 
 # ─── the page ────────────────────────────────────────────────────────────────

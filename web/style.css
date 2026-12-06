@@ -28,7 +28,6 @@ h1 select {
 }
 
 #summary,
-#shown,
 .sub {
     color: var(--muted);
 }

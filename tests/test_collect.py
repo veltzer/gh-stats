@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 import collect
 import ghapi
+import top
+
+if TYPE_CHECKING:
+    import pathlib
 
 
 def make_users(count: int, day: dt.date) -> list[dict[str, Any]]:
@@ -237,3 +242,14 @@ def test_one_failing_worker_stops_the_others(monkeypatch: pytest.MonkeyPatch) ->
         collect.fetch_contributions(batch, ordered, PERIOD, 2)
     # Without the stop, both workers would finish: about 200 good batches.
     assert len([c for c in calls if "bad" not in c]) < 100
+
+
+def test_top_file_holds_the_first_users_and_the_total(tmp_path: pathlib.Path) -> None:
+    users = [{"login": f"u{i}", "public": 1000 - i} for i in range(top.TOP + 50)]
+    (tmp_path / "index.json").write_text(json.dumps([{"key": "here"}]))
+    (tmp_path / "here.json").write_text(json.dumps({"key": "here", "name": "Here", "users": users}))
+    assert top.write_top(tmp_path) == [tmp_path / "here.top.json"]
+    written = json.loads((tmp_path / "here.top.json").read_text())
+    assert written["users"] == users[: top.TOP]
+    assert written["total"] == len(users)
+    assert written["name"] == "Here"
