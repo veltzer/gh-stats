@@ -70,10 +70,12 @@ src_dirs = [".github"]
 
 [processor.checker.rumdl]
 src_files = ["README.md"]
+src_dirs = ["docs"]
 
 # spell-check the Markdown that rumdl lints (accepted words: .zspell-words)
 [processor.checker.zspell]
 src_files = ["README.md"]
+src_dirs = ["docs"]
 
 # lint the Lua configuration with luacheck (policy: .luacheckrc)
 [processor.checker.iluacheck]
@@ -81,5 +83,5 @@ src_dirs = ["config"]
 
 # every lint suppression names a rule and says why (see the fleet's CLAUDE.md)
 [processor.checker.suppressions]
-src_dirs = [".github", "config", "scripts", "tests", "web"]
+src_dirs = [".github", "config", "docs", "scripts", "tests", "web"]
 src_files = [".yamllint.yaml", "README.md"]
